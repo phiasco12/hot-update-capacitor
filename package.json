@@ -1,0 +1,32 @@
+{
+  "name": "hot-update-capacitor",
+  "version": "1.0.2",
+  "description": "Native signed Hot Update for Capacitor Android",
+  "main": "index.cjs",
+  "module": "index.js",
+  "types": "index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.js",
+      "require": "./index.cjs"
+    }
+  },
+  "type": "module",
+  "files": [
+    "android/",
+    "index.js",
+    "index.cjs",
+    "index.d.ts",
+    "README.md",
+    "configure-android.cjs"
+  ],
+  "peerDependencies": {
+    "@capacitor/core": ">=6.0.0 <9.0.0"
+  },
+  "capacitor": {
+    "android": {
+      "src": "android"
+    }
+  }
+}
