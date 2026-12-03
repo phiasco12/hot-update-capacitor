@@ -1,7 +1,7 @@
 {
   "name": "hot-update-capacitor",
-  "version": "1.0.2",
-  "description": "Native signed Hot Update for Capacitor Android",
+  "version": "1.0.3",
+  "description": "Native signed Hot Update for Capacitor Android and iOS",
   "main": "index.cjs",
   "module": "index.js",
   "types": "index.d.ts",
@@ -19,7 +19,9 @@
     "index.cjs",
     "index.d.ts",
     "README.md",
-    "configure-android.cjs"
+    "configure-android.cjs",
+    "ios/",
+    "HotUpdateCapacitor.podspec"
   ],
   "peerDependencies": {
     "@capacitor/core": ">=6.0.0 <9.0.0"
@@ -27,6 +29,9 @@
   "capacitor": {
     "android": {
       "src": "android"
+    },
+    "ios": {
+      "src": "ios"
     }
   }
 }

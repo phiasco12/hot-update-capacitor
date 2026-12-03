@@ -1,3 +1,3 @@
-export interface HotUpdateInfo { app: string; platform: 'android'; version: string; appKey: string; storedSequence: number; activeSequence: number; restartPending: boolean; activationError?: string }
+export interface HotUpdateInfo { app: string; platform: 'android' | 'ios'; version: string; appKey: string; storedSequence: number; activeSequence: number; restartPending: boolean; activationError?: string }
 export interface HotUpdateResult { status: 'no-update' | 'already-applied' | 'deferred' | 'applied'; sequence?: number; restartRequired: boolean; fileCount?: number; downloadedFiles?: number; downloadedBytes?: number; reusedFiles?: number; activation?: HotUpdateInfo }
 export const HotUpdate: { getInfo(): Promise<HotUpdateInfo>; getProgress(): Promise<Record<string, unknown>>; checkAndApply(options: { endpoint: string }): Promise<HotUpdateResult> };
