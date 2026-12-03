@@ -11,4 +11,5 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 }
-dependencies { implementation project(':capacitor-android') }
+dependencies {
+    api "androidx.appcompat:appcompat:${rootProject.ext.has('androidxAppCompatVersion') ? rootProject.ext.androidxAppCompatVersion : '1.6.1'}"  implementation project(':capacitor-android') }
