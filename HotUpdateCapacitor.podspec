@@ -1,6 +1,6 @@
 Pod::Spec.new do |s|
   s.name = 'HotUpdateCapacitor'
-  s.version = '1.0.3'
+  s.version = '1.1.0'
   s.summary = 'Signed native web asset updates for Capacitor'
   s.homepage = 'https://github.com/phiasco12/hot-update-capacitor'
   s.license = { :type => 'Proprietary', :text => 'See repository licensing terms.' }

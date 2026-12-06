@@ -70,7 +70,7 @@ final class UpdateEngine {
         JSONArray files=p.getJSONArray("files");require(files.length()<=1000,"Too many files");long total=0;Set<String> paths=new HashSet<>();Map<String,Long> sizes=new HashMap<>();
         for(int i=0;i<files.length();i++){
             JSONObject e=files.getJSONObject(i);String path=str(e,"path"), h=str(e,"sha256");long size=integer(e,"size");
-            require(pathOK(path)&&paths.add(path.toLowerCase(Locale.ROOT))&&h.matches("[0-9a-f]{64}")&&size>0&&size<=BLOB_MAX&&(total+=size)<=RELEASE_MAX,"Invalid replacement entry");
+            require(HUAdvanced.validateEntry(e,pathOK(path),"capacitor",this::openBundledAsset)&&paths.add(path.toLowerCase(Locale.ROOT))&&h.matches("[0-9a-f]{64}")&&size>0&&size<=BLOB_MAX&&(total+=size)<=RELEASE_MAX,"Invalid replacement entry");
             Long old=sizes.put(h,size);require(old==null||old==size,"Conflicting blob sizes");
             try(InputStream original=context.getAssets().open("public/"+path)){ /* existing bundled file only */ }
         }
@@ -129,8 +129,8 @@ final class UpdateEngine {
     private void updateProgress(NativeUpdateUI ui,String phase,int done,int count,long bytes,long total)throws Exception{progress=new JSONObject().put("phase",phase).put("processedFiles",done).put("totalFiles",count).put("downloadedBytes",bytes).put("totalDownloadBytes",total).put("percent",phase.equals("complete")?100:total==0?0:Math.min(100,bytes*100/total));ui.progress(bytes,total,phase);}
     private URL endpoint(String endpoint,String blob)throws Exception{
         URI u=new URI(endpoint);require("https".equalsIgnoreCase(u.getScheme())&&u.getHost()!=null&&u.getUserInfo()==null&&u.getFragment()==null,"HTTPS endpoint required");
-        Uri base=Uri.parse(endpoint);Uri.Builder b=base.buildUpon().clearQuery();for(String n:base.getQueryParameterNames())if(!Arrays.asList("app","platform","version","appKey","blob").contains(n))for(String v:base.getQueryParameters(n))b.appendQueryParameter(n,v);
-        for(String n:new String[]{"app","platform","version","appKey"})b.appendQueryParameter(n,str(identity,n));if(blob!=null)b.appendQueryParameter("blob",blob);return new URL(b.build().toString());
+        Uri base=Uri.parse(endpoint);Uri.Builder b=base.buildUpon().clearQuery();for(String n:base.getQueryParameterNames())if(!Arrays.asList("app","platform","version","appKey","blob","huAdvanced").contains(n))for(String v:base.getQueryParameters(n))b.appendQueryParameter(n,v);
+        for(String n:new String[]{"app","platform","version","appKey"})b.appendQueryParameter(n,str(identity,n));b.appendQueryParameter("huAdvanced","1");if(blob!=null)b.appendQueryParameter("blob",blob);return new URL(b.build().toString());
     }
     private interface Bytes{void count(long n)throws Exception;}
     private byte[] request(URL u,int limit,boolean allowEmpty,Bytes callback,long deadline)throws Exception{
@@ -157,7 +157,15 @@ final class UpdateEngine {
             accepted=true;deadline=android.os.SystemClock.elapsedRealtime()+300000;reserve(files);long bytes=0;int downloaded=0,reused=0;
             for(int i=0;i<files.length();i++){
                 JSONObject e=files.getJSONObject(i);require(android.os.SystemClock.elapsedRealtime()<deadline,"Download deadline exceeded");
-                if(!validBlob(e)){int size=(int)integer(e,"size");final long base=bytes,all=total;final int done=i;byte[] data=request(endpoint(url,str(e,"sha256")),size,false,n->updateProgress(ui,"downloading",done,files.length(),base+n,all),deadline);require(data.length==size&&hash(data).equals(str(e,"sha256")),"Downloaded file hash or size mismatch");writeAtomic(new AtomicFile(blob(e)),data);bytes+=size;downloaded++;}else reused++;
+                if(!validBlob(e)){
+                    int size=(int)integer(e,"size");final long patchDeadline=deadline;final long[] patchBytes={0};
+                    byte[] data=HUAdvanced.tryDelta(e,blobs,this::openBundledAsset,(patchHash,patchSize)->{
+                        byte[] patch=request(endpoint(url,patchHash),patchSize,false,null,patchDeadline);patchBytes[0]+=patch.length;return patch;
+                    });
+                    bytes+=patchBytes[0];
+                    if(data==null){final long base=bytes,all=total;final int done=i;data=request(endpoint(url,str(e,"sha256")),size,false,n->updateProgress(ui,"downloading",done,files.length(),base+n,all),deadline);bytes+=size;}
+                    require(data.length==size&&hash(data).equals(str(e,"sha256")),"Downloaded file hash or size mismatch");writeAtomic(new AtomicFile(blob(e)),data);downloaded++;
+                }else reused++;
                 updateProgress(ui,"verifying",i+1,files.length(),bytes,total);
             }
             for(int i=0;i<files.length();i++)require(validBlob(files.getJSONObject(i)),"Verified file unavailable");require(integer(r.manifest,"expires")>now()&&android.os.SystemClock.elapsedRealtime()<deadline,"Release expired or deadline exceeded");
@@ -165,6 +173,20 @@ final class UpdateEngine {
             updateProgress(ui,"complete",files.length(),files.length(),bytes,total);ui.success(()->{});
             return new JSONObject().put("status","applied").put("sequence",seq).put("restartRequired",true).put("fileCount",files.length()).put("downloadedFiles",downloaded).put("downloadedBytes",bytes).put("reusedFiles",reused).put("activation",info());
         }catch(Exception e){if(accepted)ui.failure();throw e;}finally{synchronized(this){busy=false;}}
+    }
+    private InputStream openBundledAsset(String path)throws Exception{return context.getAssets().open("public/"+path);}
+    synchronized JSONObject advancedInventory()throws Exception{
+        info();byte[] data=HUAdvanced.asset(this::openBundledAsset,HUAdvanced.INVENTORY,HUAdvanced.INVENTORY_MAX);HUAdvanced.parseInventory(data);
+        return new JSONObject().put("framework","capacitor").put("fileName",HUAdvanced.INVENTORY).put("base64",Base64.encodeToString(data,Base64.NO_WRAP)).put("sha256",HUBytePatch.hash(data));
+    }
+    synchronized JSONObject installedPlugins()throws Exception{
+        info();return HUAdvanced.parseInventory(HUAdvanced.asset(this::openBundledAsset,HUAdvanced.INVENTORY,HUAdvanced.INVENTORY_MAX));
+    }
+    synchronized JSONObject remotePluginConfig()throws Exception{
+        info();byte[] data=null;
+        if(activeManifest!=null){JSONArray files=activeManifest.getJSONArray("files");for(int i=0;i<files.length();i++){JSONObject entry=files.getJSONObject(i);if(HUAdvanced.CONFIG.equals(str(entry,"path"))){require(validBlob(entry),"Verified remote configuration unavailable");data=HUAdvanced.file(blob(entry),HUAdvanced.CONFIG_MAX);require(data!=null,"Verified remote configuration unavailable");break;}}}
+        if(data==null)try{data=HUAdvanced.asset(this::openBundledAsset,HUAdvanced.CONFIG,HUAdvanced.CONFIG_MAX);}catch(FileNotFoundException absent){}
+        return HUAdvanced.parseConfig(data);
     }
     static String message(Exception e){return e.getMessage()==null?e.getClass().getSimpleName():e.getMessage();}
 }
