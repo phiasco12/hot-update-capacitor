@@ -127,14 +127,49 @@ final class UpdateEngine {
     synchronized JSONObject info()throws Exception{require(prepared,"Native startup hook missing");require(startupError==null,startupError);JSONObject o=new JSONObject(identity.toString());o.put("storedSequence",state.optLong("sequence",0)).put("activeSequence",activeManifest==null?0:activeManifest.optLong("sequence",0)).put("restartPending",staged);if(activationError!=null)o.put("activationError",activationError);return o;}
     JSONObject progress(){return progress;}
     private void updateProgress(NativeUpdateUI ui,String phase,int done,int count,long bytes,long total)throws Exception{progress=new JSONObject().put("phase",phase).put("processedFiles",done).put("totalFiles",count).put("downloadedBytes",bytes).put("totalDownloadBytes",total).put("percent",phase.equals("complete")?100:total==0?0:Math.min(100,bytes*100/total));ui.progress(bytes,total,phase);}
+    // Random installation ID for monthly usage. Never use hardware or advertising IDs.
+    // Keep it outside the version-scoped update cache and Android Auto Backup.
+    private static String huInstallationId;
+    private static synchronized String installationId(Context context) {
+        if (huInstallationId != null) return huInstallationId;
+        try {
+            java.io.File dir = context.getNoBackupFilesDir();
+            if (dir == null || !dir.isDirectory()) return null;
+            android.util.AtomicFile file = new android.util.AtomicFile(new java.io.File(dir, "hotupdate-installation-v1"));
+            try {
+                String existing = new String(file.readFully(), java.nio.charset.StandardCharsets.US_ASCII);
+                if (existing.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")) {
+                    huInstallationId = existing; return existing;
+                }
+            } catch (java.io.FileNotFoundException missing) {
+                // First launch. Other I/O failures are handled without blocking update checks.
+            }
+            String id = java.util.UUID.randomUUID().toString();
+            java.io.FileOutputStream stream = null;
+            try {
+                stream = file.startWrite();
+                stream.write(id.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+                file.finishWrite(stream);
+                stream = null;
+                // A failed atomic write must not generate a new count on each launch.
+                String stored = new String(file.readFully(), java.nio.charset.StandardCharsets.US_ASCII);
+                if (!id.equals(stored)) return null;
+                huInstallationId = id; return id;
+            } catch (Exception failure) {
+                if (stream != null) file.failWrite(stream);
+                return null;
+            }
+        } catch (Exception ignored) { return null; }
+    }
     private URL endpoint(String endpoint,String blob)throws Exception{
         URI u=new URI(endpoint);require("https".equalsIgnoreCase(u.getScheme())&&u.getHost()!=null&&u.getUserInfo()==null&&u.getFragment()==null,"HTTPS endpoint required");
-        Uri base=Uri.parse(endpoint);Uri.Builder b=base.buildUpon().clearQuery();for(String n:base.getQueryParameterNames())if(!Arrays.asList("app","platform","version","appKey","blob","huAdvanced").contains(n))for(String v:base.getQueryParameters(n))b.appendQueryParameter(n,v);
+        Uri base=Uri.parse(endpoint);Uri.Builder b=base.buildUpon().clearQuery();for(String n:base.getQueryParameterNames())if(!Arrays.asList("app","platform","version","appKey","blob","huAdvanced","huInstallation").contains(n))for(String v:base.getQueryParameters(n))b.appendQueryParameter(n,v);
         for(String n:new String[]{"app","platform","version","appKey"})b.appendQueryParameter(n,str(identity,n));b.appendQueryParameter("huAdvanced","1");if(blob!=null)b.appendQueryParameter("blob",blob);return new URL(b.build().toString());
     }
     private interface Bytes{void count(long n)throws Exception;}
     private byte[] request(URL u,int limit,boolean allowEmpty,Bytes callback,long deadline)throws Exception{
         HttpsURLConnection c=(HttpsURLConnection)u.openConnection();c.setInstanceFollowRedirects(false);c.setUseCaches(false);c.setConnectTimeout(15000);c.setReadTimeout(15000);c.setRequestProperty("User-Agent","HotUpdate-Capacitor-Android/1.0.2");c.setRequestProperty("Accept-Encoding","identity");
+        if(allowEmpty){String installation=installationId(context);if(installation!=null)c.setRequestProperty("X-HotUpdate-Installation",installation);}
         try{int code=c.getResponseCode();if(allowEmpty&&code==204)return null;require(code==200,"Update server HTTP "+code);require(contentLength(c)<=limit,"Response too large");
             try(InputStream in=c.getInputStream()){ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] b=new byte[32768];int n;while((n=in.read(b))!=-1){require(android.os.SystemClock.elapsedRealtime()<deadline,"Download deadline exceeded");require(n<=limit-out.size(),"Response too large");out.write(b,0,n);if(callback!=null)callback.count(out.size());}return out.toByteArray();}
         }finally{c.disconnect();}
